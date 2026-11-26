@@ -6,7 +6,6 @@
 
 namespace dcu_rms_rope {
 
-// 类型转换适配层
 __device__ __forceinline__ float to_float(hip_bfloat16 val) { return float(val); }
 __device__ __forceinline__ float to_float(__half val) { return __half2float(val); }
 __device__ __forceinline__ float to_float(float val) { return val; }
@@ -15,7 +14,6 @@ __device__ __forceinline__ hip_bfloat16 from_float(float val, hip_bfloat16*) { r
 __device__ __forceinline__ __half from_float(float val, __half*) { return __float2half(val); }
 __device__ __forceinline__ float from_float(float val, float*) { return val; }
 
-// Wave64 Shuffle 规约：利用 gfx936 Wave64 原生指令在 6 步内完成 64 线程规约，0 LDS 开销
 __device__ __forceinline__ float wave64_allreduce_sum(float val) {
     #pragma unroll
     for (int mask = 32; mask > 0; mask >>= 1) {
@@ -36,8 +34,7 @@ __global__ void __launch_bounds__(256, 4) wave64_rms_rope_kernel(
     RMSHeadParams params,
     int total_heads
 ) {
-    // 每一个 Wave64（64 线程）负责 1 个 (token, head) 的完整 128 维 RMSNorm + RoPE
-    int global_tid = blockIdx.x * blockDim.x + threadIdx.x;
+        int global_tid = blockIdx.x * blockDim.x + threadIdx.x;
     int wave_id = global_tid >> 6;      // wave_id = global_tid / 64
     int lane = threadIdx.x & 63;        // lane = threadIdx.x % 64
 
@@ -52,8 +49,7 @@ __global__ void __launch_bounds__(256, 4) wave64_rms_rope_kernel(
     bool is_k = (head_slot >= params.q_heads);
     int h = is_k ? (head_slot - params.q_heads) : head_slot;
 
-    // 定位输入输出首地址
-    const T_DATA* x_head;
+        const T_DATA* x_head;
     T_DATA* out_head;
     const T_DATA* s_ptr;
     int64_t stride_xd, stride_od;
@@ -72,15 +68,11 @@ __global__ void __launch_bounds__(256, 4) wave64_rms_rope_kernel(
         stride_od = params.stride_kod;
     }
 
-    // 定位 freqs 首地址
-    int fb = (params.freqs_batch == 1) ? 0 : b;
+        int fb = (params.freqs_batch == 1) ? 0 : b;
     int fs = (params.freqs_seq == 1) ? 0 : s;
     const T_FREQ* f_base = freqs_ptr + fb * params.stride_fb + fs * params.stride_fs;
 
-    // 元素索引映射（64 线程单射覆盖 128 维）：
-    // 前 half_rot 个线程配对加载 (lane, lane + half_rot)
-    // 后 tail 个线程配对加载尾部未旋转维度
-    int half_rot = (ROT_DIM > 0) ? (ROT_DIM >> 1) : (params.rot_dim >> 1);
+                int half_rot = (ROT_DIM > 0) ? (ROT_DIM >> 1) : (params.rot_dim >> 1);
     int actual_rot = (ROT_DIM > 0) ? ROT_DIM : params.rot_dim;
 
     int e0, e1;
@@ -93,8 +85,7 @@ __global__ void __launch_bounds__(256, 4) wave64_rms_rope_kernel(
         e1 = actual_rot + (64 - half_rot) + k;
     }
 
-    // 全局显存加载
-    float x0, x1;
+        float x0, x1;
     if (CONTIGUOUS_D) {
         x0 = to_float(x_head[e0]);
         x1 = to_float(x_head[e1]);
@@ -103,18 +94,15 @@ __global__ void __launch_bounds__(256, 4) wave64_rms_rope_kernel(
         x1 = to_float(x_head[e1 * stride_xd]);
     }
 
-    // 局部平方和 -> Wave64 波内原生 Shuffle 规约（0 LDS, 0 栅障）
-    float sum_sq = wave64_allreduce_sum(x0 * x0 + x1 * x1);
+        float sum_sq = wave64_allreduce_sum(x0 * x0 + x1 * x1);
     float inv_rms = rsqrtf(sum_sq * (1.0f / 128.0f) + params.epsilon);
 
-    // 加载 Scale 并归一化缩放
-    float s0 = to_float(s_ptr[e0]);
+        float s0 = to_float(s_ptr[e0]);
     float s1 = to_float(s_ptr[e1]);
     x0 = x0 * inv_rms * s0;
     x1 = x1 * inv_rms * s1;
 
-    // 执行 RoPE 旋转
-    float out0 = x0;
+        float out0 = x0;
     float out1 = x1;
     if (lane < half_rot) {
         const T_FREQ* f_lane = f_base + lane * params.stride_fd;
@@ -127,8 +115,7 @@ __global__ void __launch_bounds__(256, 4) wave64_rms_rope_kernel(
         out1 = f10 * x0 + f11 * x1;
     }
 
-    // 写回全局显存（支持原地写回）
-    if (CONTIGUOUS_D) {
+        if (CONTIGUOUS_D) {
         out_head[e0] = from_float(out0, (T_DATA*)nullptr);
         out_head[e1] = from_float(out1, (T_DATA*)nullptr);
     } else {
