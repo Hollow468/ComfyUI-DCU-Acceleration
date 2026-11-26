@@ -30,7 +30,7 @@ def _get_module():
         pass
 
     root_dir = Path(__file__).resolve().parent.parent
-    csrc_dir = root_dir / "csrc"
+    csrc_dir = root_dir / "csrc" / "rms_rope"
     prebuilt_dir = root_dir / "prebuilt"
 
     arch = "gfx936"
