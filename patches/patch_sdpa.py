@@ -10,11 +10,16 @@ _logger = logging.getLogger("dcu_acceleration.patch_sdpa")
 _CAUSAL_MASK_CACHE = None
 
 try:
-    import dcu_int8_attn
-    _DCU_INT8_ATTN_AVAILABLE = True
+    from ..ops.int8_attn import int8_flash_attn_func, is_available as _is_int8_avail
+    _DCU_INT8_ATTN_AVAILABLE = _is_int8_avail()
 except Exception:
-    _DCU_INT8_ATTN_AVAILABLE = False
-    dcu_int8_attn = None
+    try:
+        import dcu_int8_attn
+        int8_flash_attn_func = dcu_int8_attn.int8_flash_attn_func
+        _DCU_INT8_ATTN_AVAILABLE = True
+    except Exception:
+        _DCU_INT8_ATTN_AVAILABLE = False
+        int8_flash_attn_func = None
 
 _ENABLE_INT8_ATTN = os.environ.get("DCU_ENABLE_INT8_ATTN", "1").lower() not in ("0", "false", "no", "off")
 
@@ -98,7 +103,7 @@ def _patch_comfy_sdpa():
                 scale_val = kwargs.get("scale", None)
                 if scale_val is None and len(args) > 3:
                     scale_val = args[3]
-                return dcu_int8_attn.int8_flash_attn_func(
+                return int8_flash_attn_func(
                     q, k, v, softmax_scale=scale_val, tensor_layout="HND"
                 )
             except Exception as e:

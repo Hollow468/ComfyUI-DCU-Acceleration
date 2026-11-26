@@ -171,9 +171,15 @@ def _patch_int8_linear() -> None:
 
 def _patch_int8_attention() -> None:
     try:
-        import dcu_int8_attn
-    except ImportError:
-        return
+        from ..ops.int8_attn import int8_flash_attn_func, is_available as _is_int8_avail
+        if not _is_int8_avail():
+            return
+    except Exception:
+        try:
+            import dcu_int8_attn
+            int8_flash_attn_func = dcu_int8_attn.int8_flash_attn_func
+        except ImportError:
+            return
 
     try:
         import comfy_kitchen
@@ -202,7 +208,7 @@ def _patch_int8_attention() -> None:
             and k.dtype == q.dtype
             and v.dtype == q.dtype
         ):
-            return dcu_int8_attn.int8_flash_attn_func(
+            return int8_flash_attn_func(
                 q, k, v, softmax_scale=scale, tensor_layout="HND"
             )
         if orig_attn is not None:
